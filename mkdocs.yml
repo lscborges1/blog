@@ -1,0 +1,90 @@
+site_name: Lucas Borges
+site_description: Engineering blog — software architecture, distributed systems, and AI workflows.
+site_url: https://lscborges1.github.io/blog/
+site_author: Lucas Borges
+
+repo_url: https://github.com/lscborges1/blog
+repo_name: lscborges1/blog
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.tags
+    - content.code.copy
+    - content.code.annotate
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+  icon:
+    logo: material/console-network
+    repo: fontawesome/brands/github
+
+plugins:
+  - search
+  - tags
+  - blog:
+      blog_dir: blog
+      post_url_format: "{slug}"
+      post_date_format: full
+      post_readtime: true
+  - rss:
+      match_path: blog/posts/.*
+      date_from_meta:
+        as_creation: date
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.snippets
+  - meta
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/lscborges1
+    - icon: fontawesome/brands/linkedin
+      link: https://www.linkedin.com/in/lscborges1
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+nav:
+  - Home: index.md
+  - Blog: blog/index.md
+  - About: about.md

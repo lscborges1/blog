@@ -1,0 +1,7 @@
+/* Subtle custom overrides for MkDocs Material */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #3f51b5;
+}
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #3f51b5;
+}
