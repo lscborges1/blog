@@ -28,7 +28,7 @@
         <link rel="alternate" type="application/rss+xml" title="RSS feed of updated content" href="../feed_rss_updated.xml">
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
     
     
       
@@ -36,7 +36,7 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
       
         
         <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
@@ -460,6 +460,193 @@
 projects, published as I learn.</p>
       </header>
       
+        <article class="md-post md-post--excerpt">
+  <header class="md-post__header">
+    
+    <div class="md-post__meta md-meta">
+      <ul class="md-meta__list">
+        <li class="md-meta__item">
+          <time datetime="2026-07-28 00:00:00+00:00">Tuesday, July 28, 2026</time></li>
+        
+          <li class="md-meta__item">
+            in
+            
+              <a href="category/build-in-public/" class="md-meta__link">Build in Public</a></li>
+        
+        
+          
+          <li class="md-meta__item">
+            
+              5 min read
+            
+          </li>
+        
+        
+      </ul>
+      
+    </div>
+  </header>
+  <div class="md-post__content md-typeset">
+    <h2 id="a-merged-dependency-is-a-cut-not-a-status"><a class="toclink" href="merged-dependency-is-a-cut/">A merged dependency is a cut, not a status</a></h2>
+<p>If you orchestrate AI agents over a backlog of GitHub issues, you have probably
+built some version of this: read the tickets, find the ones with no blockers,
+fan out N agents, run them in parallel.</p>
+<p>That works — until it does not. Issue <code>#3</code> cannot merge because its base
+includes an unmerged sibling. <code>#5</code> is blocked on <code>#4</code>, which is blocked on <code>#2</code>,
+which finished yesterday. Your wave diagram says "Wave 2," so you wait for the
+whole wave even though <code>#3</code> was independently ready an hour ago.</p>
+<p>The mistake is subtle and it compounds. Parallelism should be determined by
+<strong>dependencies</strong>, not by ticket count — and the dependency graph, not a global
+phase barrier, decides what is ready. I have been building a planner that
+enforces this, and the most counterintuitive idea in it is this:</p>
+<blockquote>
+<p><strong>A merged dependency is a cut, not a status.</strong></p>
+</blockquote>
+<p>When work is merged, you stop traversing through it. Downstream work does not
+inherit the cycles or unresolved blockers that lived upstream of that merge. The
+merge is the wall; what reached the default branch is what matters, not the
+messy history behind it.</p>
+<h3 id="why-complete-is-tempting-to-treat-as-just-another-status"><a class="toclink" href="merged-dependency-is-a-cut/#why-complete-is-tempting-to-treat-as-just-another-status">Why "complete" is tempting to treat as just another status</a></h3>
+<p>The natural design is to give every node a status enum — <code>eligible</code>, <code>blocked</code>,
+<code>complete</code>, <code>unresolved</code> — and propagate facts through the graph uniformly.
+Completed nodes satisfy their dependents and you move on.</p>
+<p>That is almost right, and it is wrong in a way that silently corrupts plans.
+Consider this graph, where arrows mean <em>blocks</em>:</p>
+<pre class="mermaid"><code>graph LR
+    I1["#1 unresolved"] --&gt; I2["#2 complete"]
+    I2 --&gt; I3["#3 selected"]
+    style I2 fill:#4caf50,color:#fff</code></pre>
+<p><code>#1</code> was never resolved. <code>#2</code> once depended on <code>#1</code> — but <code>#2</code> got merged
+anyway (maybe <code>#1</code> was abandoned, superseded, or worked around). Now you are
+planning <code>#3</code>.</p>
+<p>If you propagate uniformly, <code>#3</code> inherits <code>#1</code>'s unresolved state and comes out
+<code>blocked_external</code>. But that is absurd: <strong><code>#2</code> already shipped.</strong> Whatever
+<code>#1</code>'s status is, it is irrelevant to new work that depends only on <code>#2</code>'s
+integrated result. The merge of <code>#2</code> cut the graph.</p>
+<p>Here is the model, run against the real implementation:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">plan</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">buildDependencyWaveGraph</span><span class="p">({</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nx">schemaVersion</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nx">maxConcurrency</span><span class="o">:</span><span class="w"> </span><span class="kt">2</span><span class="p">,</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nx">selectedIds</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;i3&quot;</span><span class="p">],</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nx">nodes</span><span class="o">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i1&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">issueNumber</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;unresolved&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i2&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">issueNumber</span><span class="o">:</span><span class="w"> </span><span class="kt">2</span><span class="p">,</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;complete&quot;</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="c1">// merged</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i3&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">issueNumber</span><span class="o">:</span><span class="w"> </span><span class="kt">3</span><span class="p">,</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;eligible&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">  </span><span class="nx">edges</span><span class="o">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">blockerId</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i1&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">blockedId</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i2&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">blockerId</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i2&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">blockedId</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;i3&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">});</span>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="nx">plan</span><span class="p">.</span><span class="nx">graph</span><span class="p">.</span><span class="nx">selected</span><span class="p">[</span><span class="mf">0</span><span class="p">].</span><span class="nx">disposition</span><span class="p">;</span><span class="w"> </span><span class="c1">// → &quot;ready&quot;</span>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="nx">plan</span><span class="p">.</span><span class="nx">graph</span><span class="p">.</span><span class="nx">runnable</span><span class="p">;</span><span class="w"> </span><span class="c1">// → true</span>
+</span></code></pre></div>
+<p><code>#3</code> is <code>ready</code>. It did not catch <code>#1</code>'s disease. The planner excluded the
+completed node — and its incident edges — from the <em>active</em> graph used for
+traversal, while keeping every input edge in the output so the explanation of
+<em>why</em> <code>#3</code> is ready is never lost.</p>
+<h3 id="three-facts-a-merge-cuts"><a class="toclink" href="merged-dependency-is-a-cut/#three-facts-a-merge-cuts">Three facts a merge cuts</a></h3>
+<p>A completed node is not a polite neighbor that quietly satisfies its dependents.
+It is a wall that stops three things from crossing:</p>
+<table>
+<thead>
+<tr>
+<th>Crossed upstream of a merge</th>
+<th>Effect on downstream selected work</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>An unresolved boundary blocker</td>
+<td><strong>Not inherited</strong> — work can be <code>ready</code></td>
+</tr>
+<tr>
+<td>A dependency cycle</td>
+<td><strong>Not detected</strong> — irrelevant cycle is ignored</td>
+</tr>
+<tr>
+<td>An invalid selected sibling</td>
+<td><strong>Not propagated</strong> — work is not poisoned</td>
+</tr>
+</tbody>
+</table>
+<p>The third row is the one that surprised me most. Suppose <code>#9</code> (invalid) → <code>#10</code>
+(complete) → <code>#11</code> (selected). Should <code>#11</code> be <code>blocked_invalid_selected</code> because
+<code>#9</code> was invalid? No. <code>#10</code> merged, and <code>#9</code>'s invalidity died with the
+pre-merge history. New work trusts the integrated tip, not the ghosts behind it.</p>
+<p>This is the difference between <em>satisfying</em> a dependency and <em>cutting</em> the
+graph. Satisfying answers "is this blocker done?" Cutting answers "does anything
+upstream of this done blocker still matter?" Only the second question keeps
+plans from rotting.</p>
+<h3 id="the-other-half-levels-are-for-display-not-for-runtime"><a class="toclink" href="merged-dependency-is-a-cut/#the-other-half-levels-are-for-display-not-for-runtime">The other half: levels are for display, not for runtime</a></h3>
+<p>Once you accept that release is per-dependency, a second correction follows.
+Topological <em>levels</em> — the "Wave 1 / Wave 2 / Wave 3" grouping — are a way to
+<em>explain</em> a plan to a human, not a synchronization barrier at runtime.</p>
+<pre class="mermaid"><code>graph LR
+    I1["#1 contract"] --&gt; I3["#3 backend"]
+    I2["#2 UI design"] --&gt; I4["#4 frontend"]
+    I3 --&gt; I5["#5 integration"]
+    I4 --&gt; I5</code></pre>
+<p>A display plan shows <code>#1</code>, <code>#2</code> at level 1, <code>#3</code>, <code>#4</code> at level 2, <code>#5</code> at
+level 3. But at runtime, <code>#3</code> is released the instant <code>#1</code> merges — it does
+<strong>not</strong> wait for <code>#2</code>, nor for "level 2" to begin. A slow <code>#4</code> never blocks
+unrelated work. Only <code>#5</code>, which depends on both of its <em>own</em> blockers, waits
+for convergence.</p>
+<p>If you build your scheduler around level barriers, you will serialize work that
+could have run concurrently, and you will blame the graph for latencies your
+barrier introduced.</p>
+<h3 id="what-i-got-wrong-first"><a class="toclink" href="merged-dependency-is-a-cut/#what-i-got-wrong-first">What I got wrong first</a></h3>
+<p>The first version of my planner treated <code>complete</code> exactly like the other
+statuses — a fact that propagated forward like any other. The plans were
+technically reachable but semantically wrong: a single abandoned ticket upstream
+of a long-since-merged branch would mark a dozen perfectly ready issues as
+blocked. The planner was not lying; it was being loyal to a model that did not
+match how merges actually work.</p>
+<p>The fix was not more propagation. It was <strong>less</strong> traversal — explicitly removing
+completed nodes from the active subgraph before running cycle detection and
+blocker propagation. The output still carries every input edge for explanation;
+the <em>computation</em> just refuses to walk through a merge.</p>
+<p>There is a hidden coupling I am not proud of: my strongly-connected-components
+routine flags a component as cyclic only when it has more than one node
+(<code>cyclic: nodeIds.length &gt; 1</code>). That is correct <em>only</em> because the validator
+rejects self-loops before SCC ever runs. If a self-loop slipped through, a
+single-node SCC with an edge would be a cycle that goes undetected. It works,
+but the precondition lives in a different file than the assumption. I will add
+a guard before this code sees a contributor.</p>
+<h3 id="when-this-matters"><a class="toclink" href="merged-dependency-is-a-cut/#when-this-matters">When this matters</a></h3>
+<p>This model is not specific to AI agents. Any system that schedules work over a
+dependency graph — build pipelines, migration runners, feature-flag rollout
+sequences — has the same trap: treating <em>done</em> as a fact to propagate instead of
+a cut to respect.</p>
+<p>The cost of getting it wrong is invisible at small scale and brutal at scale:
+ready work sits idle behind phantom blockers, cycles that a merge already
+resolved keep poisoning new plans, and your "smart" parallelism converges to the
+speed of your slowest, stalest assumption.</p>
+<p>Treat the merge as a wall. Compute readiness on the active graph. Let levels
+explain, not gate.</p>
+<hr />
+<p><em>The planner described here is part of
+<a href="https://github.com/lscborges1/pi-github-waves"><code>pi-github-waves</code></a> — a
+dependency-driven orchestrator for GitHub Issues. The graph core is implemented
+and tested; the GitHub adapters and worker dispatch are on the roadmap. The code
+output above was captured from the actual <code>buildDependencyWaveGraph</code> run, not
+invented.</em></p>
+    
+    
+  </div>
+</article>
+      
+      
+        
+          
+
+
+
+<nav class="md-pagination">
+  
+</nav>
+        
       
     </div>
   </div>
@@ -528,7 +715,7 @@ projects, published as I learn.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "search.suggest", "search.highlight", "content.tags", "content.code.copy", "content.code.annotate"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
       
     
   </body>
